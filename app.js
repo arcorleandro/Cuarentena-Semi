@@ -253,28 +253,35 @@ function stripLeadingZeros(str) {
   return clean === "" ? "0" : clean;
 }
 
-// Nuevo algoritmo de lectura:
-// - Primeros 8 caracteres (pos 0..8): Ítem corto (1 o 2 ceros adelante según 7 o 6 dígitos)
-// - Siguientes 4 caracteres (pos 8..12): "0000" (se ignoran)
-// - Siguientes 8 caracteres (pos 12..20): Bloque del lote; se extrae el número de 4 dígitos (ej. "6065")
-// - Todo lo que siga después de la posición 20 se ignora por completo.
+// Algoritmo adaptado a lecturas de 6 y 7 dígitos en ítem corto:
+// - Ejemplo 7 dígitos: 01797610 0000 00006070 00103 (ítem ocupa 8 chars: 0 + 7 dígitos)
+// - Ejemplo 6 dígitos: 0563341  0000 00006036 00103 (ítem ocupa 7 chars: 0 + 6 dígitos)
+// - También soporta si viene con doble cero adelante (00563341 0000 00006036 ...)
 function parseScannedBarcode(rawCode) {
   const trimmed = String(rawCode || "").trim();
-  const segment20 = trimmed.substring(0, 20);
-  const digits20 = segment20.replace(/\D/g, "");
 
-  if (segment20.length < 20 || digits20.length < 16) {
+  // Buscamos el separador "0000" a partir de la posición 6 (mínimo 1 cero + 5/6 dígitos de ítem)
+  let sepIndex = -1;
+  for (let i = 6; i <= 8; i++) {
+    if (trimmed.substring(i, i + 4) === "0000") {
+      sepIndex = i;
+      break;
+    }
+  }
+
+  if (sepIndex === -1 || trimmed.length < sepIndex + 12) {
     return {
       valid: false,
-      error: `Código incompleto o inválido. Se requieren al menos 20 caracteres (8 ítem corto + 4 ceros + 8 lote).`
+      error: "Formato de código no reconocido. No se encontró el bloque separador 0000 + 8 dígitos de lote."
     };
   }
 
-  const rawCorto8 = segment20.substring(0, 8).replace(/\D/g, "");
-  const rawLote8 = segment20.substring(12, 20);
+  const rawCorto = trimmed.substring(0, sepIndex).replace(/\D/g, "");
+  const rawLote8 = trimmed.substring(sepIndex + 4, sepIndex + 12);
 
-  const nroCorto = stripLeadingZeros(rawCorto8);
+  const nroCorto = stripLeadingZeros(rawCorto);
 
+  // Extraer lote numérico de 4 dígitos desde el bloque de 8 caracteres (ej. "00006036" o "06065 FL" -> "6036" / "6065")
   const loteDigitsOnly = rawLote8.replace(/\D/g, "");
   let lote4 = "";
   if (loteDigitsOnly.length >= 4) {
@@ -286,7 +293,7 @@ function parseScannedBarcode(rawCode) {
 
   const loteJuliano = stripLeadingZeros(lote4);
 
-  if (!nroCorto || !loteJuliano) {
+  if (!nroCorto || !loteJuliano || loteJuliano === "0") {
     return {
       valid: false,
       error: "No se pudo extraer un ítem corto o un lote válido de 4 dígitos."
@@ -295,7 +302,7 @@ function parseScannedBarcode(rawCode) {
 
   return {
     valid: true,
-    rawCorto8,
+    rawCorto,
     nroCorto,
     rawLote8,
     loteJuliano
