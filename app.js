@@ -261,45 +261,44 @@ function extractLot4FromBlock8(rawLote8) {
   return stripLeadingZeros(lote4);
 }
 
-// Lee códigos con ítem corto de 7 dígitos (0 + 7 dígitos + 0000 + 8 lote)
-// o de 6 dígitos (0 + 6 dígitos + 0000 + 8 lote), ignorando lo que sigue después.
-function parseScannedBarcode(rawCode) {
-  const trimmed = String(rawCode || "").trim();
-  const candidates = [];
+  // Lee códigos con ítem corto de 5, 6 o 7 dígitos.
+  // El lector entrega un solo cero inicial, seguido del número corto.
+  // Se conserva la lógica original: separador 0000 + bloque de lote de 8 dígitos.
+  function parseScannedBarcode(rawCode) {
+    const trimmed = String(rawCode || "").trim();
+    const candidates = [];
 
-  // Candidato A: Ítem corto de 7 dígitos -> trimmed[1..8], separador "0000" en [8..12], lote8 en [12..20]
-  if (trimmed.length >= 20 && trimmed.substring(8, 12) === "0000") {
-    const corto7 = stripLeadingZeros(trimmed.substring(1, 8).replace(/\D/g, ""));
-    const lote7 = extractLot4FromBlock8(trimmed.substring(12, 20));
-    if (corto7 && lote7 && lote7 !== "0") {
-      candidates.push({ nroCorto: corto7, loteJuliano: lote7, digitsLen: 7 });
+    for (const digitsLen of [7, 6, 5]) {
+      const inicioSeparador = 1 + digitsLen;
+      const inicioLote = inicioSeparador + 4;
+      const finLote = inicioLote + 8;
+
+      if (trimmed.length < finLote || trimmed.substring(inicioSeparador, inicioLote) !== "0000") {
+        continue;
+      }
+
+      const corto = stripLeadingZeros(trimmed.substring(1, inicioSeparador).replace(/\D/g, ""));
+      const lote = extractLot4FromBlock8(trimmed.substring(inicioLote, finLote));
+
+      if (corto.length === digitsLen && lote && lote !== "0") {
+        candidates.push({ nroCorto: corto, loteJuliano: lote, digitsLen });
+      }
     }
-  }
 
-  // Candidato B: Ítem corto de 6 dígitos -> trimmed[1..7], separador "0000" en [7..11], lote8 en [11..19]
-  if (trimmed.length >= 19 && trimmed.substring(7, 11) === "0000") {
-    const corto6 = stripLeadingZeros(trimmed.substring(1, 7).replace(/\D/g, ""));
-    const lote6 = extractLot4FromBlock8(trimmed.substring(11, 19));
-    if (corto6 && lote6 && lote6 !== "0") {
-      candidates.push({ nroCorto: corto6, loteJuliano: lote6, digitsLen: 6 });
+    if (candidates.length === 0) {
+      return {
+        valid: false,
+        error: "Formato de código no reconocido. No se encontró el bloque 0000 + 8 caracteres de lote."
+      };
     }
-  }
 
-  if (candidates.length === 0) {
     return {
-      valid: false,
-      error: "Formato de código no reconocido. No se encontró el bloque 0000 + 8 caracteres de lote."
+      valid: true,
+      candidates,
+      nroCorto: candidates[0].nroCorto,
+      loteJuliano: candidates[0].loteJuliano
     };
   }
-
-  return {
-    valid: true,
-    candidates,
-    nroCorto: candidates[0].nroCorto,
-    loteJuliano: candidates[0].loteJuliano
-  };
-}
-
 function buscarProductoPorItemLargo(itemLargoRaw) {
   const itemLargo = String(itemLargoRaw || "").replace(/\D/g, "").trim();
   const entry = Object.entries(catalogoProductos).find(
