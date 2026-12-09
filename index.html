@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Control de Cuarentena y Liberados</title>
+  <!-- Librería SheetJS para leer Excel -->
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.2/package/dist/xlsx.full.min.js"></script>
+  <!-- Librería html5-qrcode para cámara de celular -->
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+  <!-- Estilos separados -->
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<div class="container">
+  <header>
+    <h1>Control Cuarentena</h1>
+    <span id="dbStatus" class="badge-status">Cargando base...</span>
+  </header>
+
+  <!-- 1. Base de Datos Excel -->
+  <section class="card">
+    <div class="card-header-row">
+      <div class="card-title" style="margin-bottom: 0;">1. Base de Datos (Hoja "CUARENTENA")</div>
+      <button type="button" id="btnResetBase" class="btn-clear" style="display: none;">
+        ↺ Volver al base
+      </button>
+    </div>
+
+    <div id="fileInfo" class="file-info-box">Cargando archivo base del sistema...</div>
+
+    <label class="file-drop" for="excelInput">
+      <strong>📂 Cargar Excel más actualizado (Opcional)</strong>
+      <span class="file-hint">
+        Selecciona otro archivo .xlsx / .xls si tienes una versión más reciente
+      </span>
+      <input type="file" id="excelInput" accept=".xlsx, .xls, .csv">
+    </label>
+  </section>
+
+  <!-- 2. Escáner -->
+  <section class="card">
+    <div class="card-title">2. Escanear Código de Producto</div>
+    <div class="scan-controls">
+      <button type="button" id="btnToggleCamera" class="btn-camera">
+        📷 Abrir Cámara para Escanear
+      </button>
+      <div id="reader"></div>
+
+      <div class="input-group">
+        <input
+          type="text"
+          id="scanInput"
+          placeholder="Escanea con lector o pega el código..."
+          inputmode="numeric"
+          autocomplete="off"
+        >
+        <button type="button" id="btnCheck" class="btn-primary">Verificar</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3. Alerta de Resultado -->
+  <section id="alertBox" class="alert-box">
+    <div class="alert-header">
+      <div id="alertIcon" class="alert-icon"></div>
+      <div>
+        <div id="alertTitle" class="alert-title"></div>
+        <div id="alertSubtitle" class="alert-subtitle"></div>
+      </div>
+    </div>
+    <div id="alertDetails" class="detail-grid"></div>
+    <div id="alertMatches"></div>
+  </section>
+
+  <!-- 4. Últimas lecturas -->
+  <section class="card">
+    <div class="history-header">
+      <div class="card-title" style="margin-bottom: 0;">Historial reciente</div>
+      <button type="button" id="btnClearHistory" class="btn-clear">Limpiar</button>
+    </div>
+    <div id="historyList" class="history-list">
+      <div class="empty-history">Aún no hay escaneos realizados.</div>
+    </div>
+  </section>
+
+  <!-- Footer -->
+  <footer class="app-footer">
+    Desarrollado por L.Lohay - Arcor San Juan
+  </footer>
+</div>
+
+<!-- Lógica separada -->
+<script src="app.js"></script>
+</body>
+</html>
