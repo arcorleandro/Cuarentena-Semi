@@ -253,59 +253,50 @@ function stripLeadingZeros(str) {
   return clean === "" ? "0" : clean;
 }
 
-// Algoritmo adaptado a lecturas de 6 y 7 dígitos en ítem corto:
-// - Ejemplo 7 dígitos: 01797610 0000 00006070 00103 (ítem ocupa 8 chars: 0 + 7 dígitos)
-// - Ejemplo 6 dígitos: 0563341  0000 00006036 00103 (ítem ocupa 7 chars: 0 + 6 dígitos)
-// - También soporta si viene con doble cero adelante (00563341 0000 00006036 ...)
+function extractLot4FromBlock8(rawLote8) {
+  const loteDigitsOnly = String(rawLote8 || "").replace(/\D/g, "");
+  if (loteDigitsOnly.length < 4) return "";
+  const sinCeros = stripLeadingZeros(loteDigitsOnly);
+  const lote4 = sinCeros.length >= 4 ? sinCeros.slice(-4) : loteDigitsOnly.slice(-4);
+  return stripLeadingZeros(lote4);
+}
+
+// Lee códigos con ítem corto de 7 dígitos (0 + 7 dígitos + 0000 + 8 lote)
+// o de 6 dígitos (0 + 6 dígitos + 0000 + 8 lote), ignorando lo que sigue después.
 function parseScannedBarcode(rawCode) {
   const trimmed = String(rawCode || "").trim();
+  const candidates = [];
 
-  // Buscamos el separador "0000" a partir de la posición 6 (mínimo 1 cero + 5/6 dígitos de ítem)
-  let sepIndex = -1;
-  for (let i = 6; i <= 8; i++) {
-    if (trimmed.substring(i, i + 4) === "0000") {
-      sepIndex = i;
-      break;
+  // Candidato A: Ítem corto de 7 dígitos -> trimmed[1..8], separador "0000" en [8..12], lote8 en [12..20]
+  if (trimmed.length >= 20 && trimmed.substring(8, 12) === "0000") {
+    const corto7 = stripLeadingZeros(trimmed.substring(1, 8).replace(/\D/g, ""));
+    const lote7 = extractLot4FromBlock8(trimmed.substring(12, 20));
+    if (corto7 && lote7 && lote7 !== "0") {
+      candidates.push({ nroCorto: corto7, loteJuliano: lote7, digitsLen: 7 });
     }
   }
 
-  if (sepIndex === -1 || trimmed.length < sepIndex + 12) {
-    return {
-      valid: false,
-      error: "Formato de código no reconocido. No se encontró el bloque separador 0000 + 8 dígitos de lote."
-    };
+  // Candidato B: Ítem corto de 6 dígitos -> trimmed[1..7], separador "0000" en [7..11], lote8 en [11..19]
+  if (trimmed.length >= 19 && trimmed.substring(7, 11) === "0000") {
+    const corto6 = stripLeadingZeros(trimmed.substring(1, 7).replace(/\D/g, ""));
+    const lote6 = extractLot4FromBlock8(trimmed.substring(11, 19));
+    if (corto6 && lote6 && lote6 !== "0") {
+      candidates.push({ nroCorto: corto6, loteJuliano: lote6, digitsLen: 6 });
+    }
   }
 
-  const rawCorto = trimmed.substring(0, sepIndex).replace(/\D/g, "");
-  const rawLote8 = trimmed.substring(sepIndex + 4, sepIndex + 12);
-
-  const nroCorto = stripLeadingZeros(rawCorto);
-
-  // Extraer lote numérico de 4 dígitos desde el bloque de 8 caracteres (ej. "00006036" o "06065 FL" -> "6036" / "6065")
-  const loteDigitsOnly = rawLote8.replace(/\D/g, "");
-  let lote4 = "";
-  if (loteDigitsOnly.length >= 4) {
-    const sinCeros = stripLeadingZeros(loteDigitsOnly);
-    lote4 = sinCeros.length >= 4 ? sinCeros.slice(-4) : loteDigitsOnly.slice(-4);
-  } else {
-    lote4 = loteDigitsOnly;
-  }
-
-  const loteJuliano = stripLeadingZeros(lote4);
-
-  if (!nroCorto || !loteJuliano || loteJuliano === "0") {
+  if (candidates.length === 0) {
     return {
       valid: false,
-      error: "No se pudo extraer un ítem corto o un lote válido de 4 dígitos."
+      error: "Formato de código no reconocido. No se encontró el bloque 0000 + 8 caracteres de lote."
     };
   }
 
   return {
     valid: true,
-    rawCorto,
-    nroCorto,
-    rawLote8,
-    loteJuliano
+    candidates,
+    nroCorto: candidates[0].nroCorto,
+    loteJuliano: candidates[0].loteJuliano
   };
 }
 
@@ -439,21 +430,25 @@ function evaluarCodigo(rawValue, fromCamera = false) {
     return;
   }
 
-  const productoInfo = catalogoProductos[parsed.nroCorto];
+  const matchedCandidate =
+    parsed.candidates.find((c) => Boolean(catalogoProductos[c.nroCorto])) ||
+    parsed.candidates[0];
+
+  const productoInfo = catalogoProductos[matchedCandidate.nroCorto];
   if (!productoInfo) {
     mostrarAlerta(
       "yellow",
       "⚠️",
       "ÍTEM NO ENCONTRADO",
-      `El N° corto "${parsed.nroCorto}" no está en la tabla de productos.`,
+      `El N° corto "${matchedCandidate.nroCorto}" no está en la tabla de productos.`,
       {
-        "N° Corto": parsed.nroCorto,
-        "Lote Juliano": parsed.loteJuliano
+        "N° Corto": matchedCandidate.nroCorto,
+        "Lote Juliano": matchedCandidate.loteJuliano
       },
       [],
       fromCamera
     );
-    agregarHistorial("warn", `Ítem ${parsed.nroCorto} desconocido - Lote ${parsed.loteJuliano}`);
+    agregarHistorial("warn", `Ítem ${matchedCandidate.nroCorto} desconocido - Lote ${matchedCandidate.loteJuliano}`);
     playFeedbackSound("error");
     return;
   }
@@ -461,10 +456,10 @@ function evaluarCodigo(rawValue, fromCamera = false) {
   consultarEnPlanilla(
     {
       nroItem: productoInfo.nroItem,
-      nroCorto: parsed.nroCorto,
+      nroCorto: matchedCandidate.nroCorto,
       desc: productoInfo.desc
     },
-    parsed.loteJuliano,
+    matchedCandidate.loteJuliano,
     fromCamera
   );
 }
