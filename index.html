@@ -3,7 +3,13 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="theme-color" content="#0f172a">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Cuarentena">
   <title>Control de Cuarentena y Liberados</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <!-- Librería SheetJS para leer Excel -->
   <script src="https://cdn.sheetjs.com/xlsx-0.20.2/package/dist/xlsx.full.min.js"></script>
   <!-- Librería html5-qrcode para cámara de celular -->
@@ -14,9 +20,17 @@
 <body>
 
 <div class="container">
-  <header>
-    <h1>Control Cuarentena</h1>
-    <span id="dbStatus" class="badge-status">Cargando base...</span>
+  <header class="app-header">
+    <div class="title-wrap">
+      <span class="title-tag">CONTROL DE CALIDAD</span>
+      <h1>Control Cuarentena</h1>
+    </div>
+    <div class="header-status-row">
+      <span id="dbStatus" class="badge-status">
+        <span class="status-dot"></span>
+        <span id="dbStatusText">Cargando base...</span>
+      </span>
+    </div>
   </header>
 
   <!-- 1. Base de Datos Excel -->
@@ -28,7 +42,10 @@
       </button>
     </div>
 
-    <div id="fileInfo" class="file-info-box">Cargando archivo base del sistema...</div>
+    <div id="fileInfo" class="file-info-box">
+      <div class="file-main">Cargando archivo base del sistema...</div>
+      <div id="fileRowsBadge" class="file-rows-pill">0 filas</div>
+    </div>
 
     <label class="file-drop" for="excelInput">
       <strong>📂 Cargar Excel más actualizado (Opcional)</strong>
@@ -53,16 +70,38 @@
           type="text"
           id="scanInput"
           placeholder="Escanea con lector o pega el código..."
-          inputmode="numeric"
           autocomplete="off"
         >
         <button type="button" id="btnCheck" class="btn-primary">Verificar</button>
       </div>
     </div>
+
+    <!-- Búsqueda manual directa por Ítem Largo y Lote -->
+    <div class="manual-box">
+      <div class="manual-title">Búsqueda manual (Ítem Largo + Lote)</div>
+      <div class="manual-grid">
+        <input
+          type="text"
+          id="manualItemInput"
+          placeholder="Ítem Largo (ej. 50300208553)"
+          inputmode="numeric"
+          autocomplete="off"
+        >
+        <input
+          type="text"
+          id="manualLoteInput"
+          placeholder="Lote (4 dígitos, ej. 6065)"
+          inputmode="numeric"
+          maxlength="4"
+          autocomplete="off"
+        >
+        <button type="button" id="btnManualSearch" class="btn-secondary">Buscar</button>
+      </div>
+    </div>
   </section>
 
   <!-- 3. Alerta de Resultado -->
-  <section id="alertBox" class="alert-box">
+  <section id="alertBox" class="alert-box" tabindex="-1">
     <div class="alert-header">
       <div id="alertIcon" class="alert-icon"></div>
       <div>
@@ -93,5 +132,14 @@
 
 <!-- Lógica separada -->
 <script src="app.js"></script>
+<script>
+  if ("serviceWorker" in navigator) {
+    window.addEventListener("load", () => {
+      navigator.serviceWorker.register("./sw.js").catch((err) => {
+        console.error("Error al registrar Service Worker:", err);
+      });
+    });
+  }
+</script>
 </body>
 </html>

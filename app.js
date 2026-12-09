@@ -27,13 +27,28 @@ let cameraActive = false;
 const excelInput = document.getElementById("excelInput");
 const fileInfo = document.getElementById("fileInfo");
 const dbStatus = document.getElementById("dbStatus");
+const dbStatusText = document.getElementById("dbStatusText");
 const btnResetBase = document.getElementById("btnResetBase");
 const scanInput = document.getElementById("scanInput");
 const btnCheck = document.getElementById("btnCheck");
+const manualItemInput = document.getElementById("manualItemInput");
+const manualLoteInput = document.getElementById("manualLoteInput");
+const btnManualSearch = document.getElementById("btnManualSearch");
 const btnToggleCamera = document.getElementById("btnToggleCamera");
 const readerDiv = document.getElementById("reader");
 const alertBox = document.getElementById("alertBox");
 const historyList = document.getElementById("historyList");
+
+function actualizarEstadoBase({ badgeLabel, isReady, archivoTexto, totalFilas }) {
+  dbStatusText.textContent = badgeLabel;
+  dbStatus.classList.toggle("ready", Boolean(isReady));
+
+  const cant = Number(totalFilas) || 0;
+  fileInfo.innerHTML = `
+    <div class="file-main">${archivoTexto}</div>
+    <div id="fileRowsBadge" class="file-rows-pill">${cant} ${cant === 1 ? "fila" : "filas"}</div>
+  `;
+}
 
 window.addEventListener("DOMContentLoaded", async () => {
   const savedCustomData = localStorage.getItem("cuarentena_custom_data_v1");
@@ -46,9 +61,12 @@ window.addEventListener("DOMContentLoaded", async () => {
 
   if (savedCustomData) {
     registrosCuarentena = JSON.parse(savedCustomData);
-    dbStatus.textContent = `Actualizado (${registrosCuarentena.length} filas)`;
-    dbStatus.classList.add("ready");
-    fileInfo.textContent = savedCustomMeta || "Archivo manual cargado";
+    actualizarEstadoBase({
+      badgeLabel: "Listo · Actualizado",
+      isReady: true,
+      archivoTexto: savedCustomMeta || "Archivo manual cargado",
+      totalFilas: registrosCuarentena.length
+    });
     btnResetBase.style.display = "inline-flex";
   } else {
     await cargarExcelBaseDesdeServidor();
@@ -59,9 +77,12 @@ window.addEventListener("DOMContentLoaded", async () => {
 
 async function cargarExcelBaseDesdeServidor() {
   try {
-    dbStatus.textContent = "Cargando base...";
-    dbStatus.classList.remove("ready");
-    fileInfo.textContent = `Cargando archivo base (${ARCHIVO_EXCEL_BASE})...`;
+    actualizarEstadoBase({
+      badgeLabel: "Cargando base...",
+      isReady: false,
+      archivoTexto: `Cargando archivo base (${ARCHIVO_EXCEL_BASE})...`,
+      totalFilas: 0
+    });
 
     const response = await fetch(`${ARCHIVO_EXCEL_BASE}?v=${Date.now()}`);
     if (!response.ok) {
@@ -72,12 +93,15 @@ async function cargarExcelBaseDesdeServidor() {
     procesarWorkbook(arrayBuffer, `${ARCHIVO_EXCEL_BASE} (Base del sistema)`, false);
   } catch (err) {
     console.error(err);
-    dbStatus.textContent = "Error al cargar base";
-    fileInfo.textContent = `No se encontró "${ARCHIVO_EXCEL_BASE}". Puedes cargar un Excel manualmente abajo.`;
+    actualizarEstadoBase({
+      badgeLabel: "Error al cargar base",
+      isReady: false,
+      archivoTexto: `No se encontró "${ARCHIVO_EXCEL_BASE}". Puedes cargar un Excel manualmente abajo.`,
+      totalFilas: 0
+    });
   }
 }
 
-// Convierte fechas seriales de Excel (ej. 46057 -> 12/02/2026) o cadenas de fecha
 function formatExcelDate(val) {
   if (val === null || val === undefined || val === "") return "-";
 
@@ -89,7 +113,6 @@ function formatExcelDate(val) {
   }
 
   const str = String(val).trim();
-  // Si ya está en formato DD/MM/YYYY o DD-MM-YYYY o texto como "18-dic", devolver tal cual
   if (/^\d{1,2}[\/\-]\d{1,2}([\/\-]\d{2,4})?$/.test(str) || /[a-zA-Z]/.test(str)) {
     return str;
   }
@@ -105,6 +128,13 @@ function formatExcelDate(val) {
   }
 
   return str;
+}
+
+function formatLinea(lineaVal) {
+  const clean = String(lineaVal || "").trim();
+  if (clean === "1") return "Baño Maria";
+  if (clean === "2") return "Dall Argine";
+  return clean || "-";
 }
 
 function procesarWorkbook(arrayBuffer, etiquetaOrigen, esManual) {
@@ -130,7 +160,6 @@ function procesarWorkbook(arrayBuffer, etiquetaOrigen, esManual) {
         mapped[normKey(key)] = row[key];
       }
 
-      // Buscar cualquier columna que contenga "fecha"
       const fechaKey = Object.keys(mapped).find((k) => k.includes("fecha"));
       const rawFecha = fechaKey ? mapped[fechaKey] : "";
 
@@ -169,14 +198,17 @@ function procesarWorkbook(arrayBuffer, etiquetaOrigen, esManual) {
     localStorage.setItem("catalogo_tomate_v1", JSON.stringify(catalogoProductos));
   }
 
-  const metaText = `Activo: ${etiquetaOrigen} — ${registrosCuarentena.length} registros`;
-  fileInfo.textContent = metaText;
-  dbStatus.textContent = `Listo (${registrosCuarentena.length} filas)`;
-  dbStatus.classList.add("ready");
+  const etiquetaCompleta = `Archivo activo: ${etiquetaOrigen}`;
+  actualizarEstadoBase({
+    badgeLabel: esManual ? "Listo · Actualizado" : "Listo",
+    isReady: true,
+    archivoTexto: etiquetaCompleta,
+    totalFilas: registrosCuarentena.length
+  });
 
   if (esManual) {
     localStorage.setItem("cuarentena_custom_data_v1", JSON.stringify(registrosCuarentena));
-    localStorage.setItem("cuarentena_custom_meta_v1", metaText);
+    localStorage.setItem("cuarentena_custom_meta_v1", etiquetaCompleta);
     btnResetBase.style.display = "inline-flex";
   } else {
     localStorage.removeItem("cuarentena_custom_data_v1");
@@ -221,31 +253,73 @@ function stripLeadingZeros(str) {
   return clean === "" ? "0" : clean;
 }
 
+// Nuevo algoritmo de lectura:
+// - Primeros 8 caracteres (pos 0..8): Ítem corto (1 o 2 ceros adelante según 7 o 6 dígitos)
+// - Siguientes 4 caracteres (pos 8..12): "0000" (se ignoran)
+// - Siguientes 8 caracteres (pos 12..20): Bloque del lote; se extrae el número de 4 dígitos (ej. "6065")
+// - Todo lo que siga después de la posición 20 se ignora por completo.
 function parseScannedBarcode(rawCode) {
-  const digitsOnly = String(rawCode || "").replace(/\D/g, "");
+  const trimmed = String(rawCode || "").trim();
+  const segment20 = trimmed.substring(0, 20);
+  const digits20 = segment20.replace(/\D/g, "");
 
-  if (digitsOnly.length < 19) {
+  if (segment20.length < 20 || digits20.length < 16) {
     return {
       valid: false,
-      error: `Código incompleto (${digitsOnly.length} dígitos). Se requieren al menos 19 dígitos.`
+      error: `Código incompleto o inválido. Se requieren al menos 20 caracteres (8 ítem corto + 4 ceros + 8 lote).`
     };
   }
 
-  const rawCorto = digitsOnly.substring(0, 7);
-  const cuatroCeros = digitsOnly.substring(7, 11);
-  const rawLote = digitsOnly.substring(11, 19);
+  const rawCorto8 = segment20.substring(0, 8).replace(/\D/g, "");
+  const rawLote8 = segment20.substring(12, 20);
 
-  const nroCorto = stripLeadingZeros(rawCorto);
-  const loteJuliano = stripLeadingZeros(rawLote);
+  const nroCorto = stripLeadingZeros(rawCorto8);
+
+  const loteDigitsOnly = rawLote8.replace(/\D/g, "");
+  let lote4 = "";
+  if (loteDigitsOnly.length >= 4) {
+    const sinCeros = stripLeadingZeros(loteDigitsOnly);
+    lote4 = sinCeros.length >= 4 ? sinCeros.slice(-4) : loteDigitsOnly.slice(-4);
+  } else {
+    lote4 = loteDigitsOnly;
+  }
+
+  const loteJuliano = stripLeadingZeros(lote4);
+
+  if (!nroCorto || !loteJuliano) {
+    return {
+      valid: false,
+      error: "No se pudo extraer un ítem corto o un lote válido de 4 dígitos."
+    };
+  }
 
   return {
     valid: true,
-    rawCorto,
+    rawCorto8,
     nroCorto,
-    cuatroCeros,
-    rawLote,
+    rawLote8,
     loteJuliano
   };
+}
+
+function buscarProductoPorItemLargo(itemLargoRaw) {
+  const itemLargo = String(itemLargoRaw || "").replace(/\D/g, "").trim();
+  const entry = Object.entries(catalogoProductos).find(
+    ([, info]) => String(info.nroItem).trim() === itemLargo
+  );
+  return {
+    nroItem: itemLargo,
+    nroCorto: entry ? entry[0] : "-",
+    desc: entry ? entry[1].desc : "Producto por Ítem Largo"
+  };
+}
+
+function enfocarAlerta() {
+  alertBox.style.display = "block";
+  requestAnimationFrame(() => {
+    alertBox.scrollIntoView({ behavior: "smooth", block: "start" });
+    alertBox.focus({ preventScroll: true });
+  });
 }
 
 function playFeedbackSound(type) {
@@ -273,50 +347,24 @@ function playFeedbackSound(type) {
   } catch (e) {}
 }
 
-function evaluarCodigo(rawValue) {
-  const code = rawValue.trim();
-  if (!code) return;
-
+function consultarEnPlanilla(producto, loteJuliano, fromCamera = false) {
   if (registrosCuarentena.length === 0) {
     alert("No hay datos cargados. Verifica el archivo base o carga un Excel manualmente.");
-    return;
-  }
-
-  const parsed = parseScannedBarcode(code);
-  if (!parsed.valid) {
-    mostrarAlerta("yellow", "⚠️", "CÓDIGO INVÁLIDO", parsed.error, {}, []);
-    playFeedbackSound("error");
-    return;
-  }
-
-  const producto = catalogoProductos[parsed.nroCorto];
-  if (!producto) {
-    mostrarAlerta(
-      "yellow",
-      "⚠️",
-      "ÍTEM NO ENCONTRADO",
-      `El N° corto "${parsed.nroCorto}" (leído: ${parsed.rawCorto}) no está en la tabla de productos.`,
-      {
-        "N° Corto Leído": parsed.nroCorto,
-        "Lote Juliano": parsed.loteJuliano
-      },
-      []
-    );
-    agregarHistorial("warn", `Ítem ${parsed.nroCorto} desconocido - Lote ${parsed.loteJuliano}`);
-    playFeedbackSound("error");
     return;
   }
 
   const coincidencias = registrosCuarentena.filter(
     (r) =>
       r.codigoSegmentado === producto.nroItem &&
-      r.lote === parsed.loteJuliano
+      r.lote === loteJuliano
   );
 
   const infoBase = {
     "Producto": producto.desc,
-    "Nro. Item (Segmentado)": `${producto.nroItem} (Corto: ${parsed.nroCorto})`,
-    "Lote Juliano": parsed.loteJuliano,
+    "Nro. Item (Segmentado)": producto.nroCorto !== "-"
+      ? `${producto.nroItem} (Corto: ${producto.nroCorto})`
+      : producto.nroItem,
+    "Lote Juliano": loteJuliano,
     "Registros en Excel": coincidencias.length
   };
 
@@ -327,9 +375,10 @@ function evaluarCodigo(rawValue) {
       "SIN REGISTRO EN HOJA CUARENTENA",
       "No se encontró este Nro. Item + Lote Juliano en la planilla activa.",
       infoBase,
-      []
+      [],
+      fromCamera
     );
-    agregarHistorial("warn", `${producto.nroItem} | Lote ${parsed.loteJuliano} → No figura en hoja`);
+    agregarHistorial("warn", `${producto.nroItem} | Lote ${loteJuliano} → No figura en hoja`);
     playFeedbackSound("error");
     return;
   }
@@ -343,11 +392,12 @@ function evaluarCodigo(rawValue) {
       "red",
       "⛔",
       "PRODUCTO RETENIDO (CUARENTENA)",
-      "¡ATENCIÓN! Este lote se encuentra en CUARENTENA. No despachar.",
+      "Este lote se encuentra en CUARENTENA.",
       infoBase,
-      coincidencias
+      coincidencias,
+      fromCamera
     );
-    agregarHistorial("ret", `RETENIDO | ${producto.desc} | Lote ${parsed.loteJuliano}`);
+    agregarHistorial("ret", `RETENIDO | ${producto.desc} | Lote ${loteJuliano}`);
     playFeedbackSound("error");
     if (navigator.vibrate) navigator.vibrate([300, 100, 300]);
   } else {
@@ -357,18 +407,76 @@ function evaluarCodigo(rawValue) {
       "PRODUCTO OK - LIBERADO",
       "Estado verificado en hoja CUARENTENA: LIBERADO.",
       infoBase,
-      coincidencias
+      coincidencias,
+      fromCamera
     );
-    agregarHistorial("ok", `OK LIBERADO | ${producto.desc} | Lote ${parsed.loteJuliano}`);
+    agregarHistorial("ok", `OK LIBERADO | ${producto.desc} | Lote ${loteJuliano}`);
     playFeedbackSound("ok");
     if (navigator.vibrate) navigator.vibrate(120);
   }
 }
 
-function mostrarAlerta(color, icon, title, subtitle, detailsObj, rows) {
-  alertBox.className = `alert-box alert-${color}`;
-  alertBox.style.display = "block";
+function evaluarCodigo(rawValue, fromCamera = false) {
+  const code = String(rawValue || "").trim();
+  if (!code) return;
 
+  if (registrosCuarentena.length === 0) {
+    alert("No hay datos cargados. Verifica el archivo base o carga un Excel manualmente.");
+    return;
+  }
+
+  const parsed = parseScannedBarcode(code);
+  if (!parsed.valid) {
+    mostrarAlerta("yellow", "⚠️", "CÓDIGO INVÁLIDO", parsed.error, {}, [], fromCamera);
+    playFeedbackSound("error");
+    return;
+  }
+
+  const productoInfo = catalogoProductos[parsed.nroCorto];
+  if (!productoInfo) {
+    mostrarAlerta(
+      "yellow",
+      "⚠️",
+      "ÍTEM NO ENCONTRADO",
+      `El N° corto "${parsed.nroCorto}" no está en la tabla de productos.`,
+      {
+        "N° Corto": parsed.nroCorto,
+        "Lote Juliano": parsed.loteJuliano
+      },
+      [],
+      fromCamera
+    );
+    agregarHistorial("warn", `Ítem ${parsed.nroCorto} desconocido - Lote ${parsed.loteJuliano}`);
+    playFeedbackSound("error");
+    return;
+  }
+
+  consultarEnPlanilla(
+    {
+      nroItem: productoInfo.nroItem,
+      nroCorto: parsed.nroCorto,
+      desc: productoInfo.desc
+    },
+    parsed.loteJuliano,
+    fromCamera
+  );
+}
+
+function evaluarManual(itemLargoRaw, loteRaw) {
+  const itemClean = String(itemLargoRaw || "").replace(/\D/g, "").trim();
+  const loteClean = stripLeadingZeros(String(loteRaw || "").replace(/\D/g, "").slice(0, 4));
+
+  if (!itemClean || !loteClean || loteClean === "0") {
+    alert("Ingresa el Ítem Largo y el Lote (4 dígitos).");
+    return;
+  }
+
+  const producto = buscarProductoPorItemLargo(itemClean);
+  consultarEnPlanilla(producto, loteClean, false);
+}
+
+function mostrarAlerta(color, icon, title, subtitle, detailsObj, rows, fromCamera = false) {
+  alertBox.className = `alert-box alert-${color}`;
   document.getElementById("alertIcon").textContent = icon;
   document.getElementById("alertTitle").textContent = title;
   document.getElementById("alertSubtitle").textContent = subtitle;
@@ -390,17 +498,22 @@ function mostrarAlerta(color, icon, title, subtitle, detailsObj, rows) {
       .map(
         (r) => `
         <div class="match-card">
-          <strong>Estado:</strong> ${r.estado.toUpperCase()} &nbsp;|&nbsp;
-          <strong>Línea:</strong> ${r.linea || "-"} &nbsp;|&nbsp;
-          <strong>Fecha:</strong> ${formatExcelDate(r.fecha)}<br>
-          <strong>Defecto:</strong> ${r.defecto || "Sin detalle"}<br>
-          <strong>Cant. Defecto:</strong> ${r.cantDefecto || "-"} &nbsp;|&nbsp;
-          <strong>Obs:</strong> ${r.observaciones || "-"}
+          <span class="match-row"><strong>Estado:</strong> ${r.estado.toUpperCase()}</span>
+          <span class="match-row"><strong>Línea:</strong> ${formatLinea(r.linea)}</span>
+          <span class="match-row"><strong>Fecha:</strong> ${formatExcelDate(r.fecha)}</span>
+          <span class="match-row"><strong>Defecto:</strong> ${r.defecto || "Sin detalle"}</span>
+          <span class="match-row"><strong>Cant. Defecto:</strong> ${r.cantDefecto || "-"}</span>
+          <span class="match-row"><strong>Obs:</strong> ${r.observaciones || "-"}</span>
         </div>`
       )
       .join("");
   } else {
     matchesContainer.innerHTML = "";
+  }
+
+  enfocarAlerta();
+  if (fromCamera) {
+    detenerCamara();
   }
 }
 
@@ -418,15 +531,26 @@ function agregarHistorial(tipo, texto) {
 scanInput.addEventListener("keydown", (e) => {
   if (e.key === "Enter") {
     e.preventDefault();
-    evaluarCodigo(scanInput.value);
+    evaluarCodigo(scanInput.value, false);
     scanInput.value = "";
   }
 });
 
 btnCheck.addEventListener("click", () => {
-  evaluarCodigo(scanInput.value);
+  evaluarCodigo(scanInput.value, false);
   scanInput.value = "";
   scanInput.focus();
+});
+
+btnManualSearch.addEventListener("click", () => {
+  evaluarManual(manualItemInput.value, manualLoteInput.value);
+});
+
+manualLoteInput.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") {
+    e.preventDefault();
+    evaluarManual(manualItemInput.value, manualLoteInput.value);
+  }
 });
 
 document.getElementById("btnClearHistory").addEventListener("click", () => {
@@ -467,11 +591,7 @@ btnToggleCamera.addEventListener("click", async () => {
         },
         (decodedText) => {
           scanInput.value = decodedText;
-          evaluarCodigo(decodedText);
-          html5QrCode.pause(true);
-          setTimeout(() => {
-            if (cameraActive) html5QrCode.resume();
-          }, 1500);
+          evaluarCodigo(decodedText, true);
         }
       );
       cameraActive = true;
@@ -488,8 +608,10 @@ btnToggleCamera.addEventListener("click", async () => {
 
 async function detenerCamara() {
   if (html5QrCode && cameraActive) {
-    await html5QrCode.stop();
-    html5QrCode.clear();
+    try {
+      await html5QrCode.stop();
+      html5QrCode.clear();
+    } catch (e) {}
   }
   cameraActive = false;
   readerDiv.style.display = "none";
