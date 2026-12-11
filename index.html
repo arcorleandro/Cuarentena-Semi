@@ -14,12 +14,61 @@
   <script src="https://cdn.sheetjs.com/xlsx-0.20.2/package/dist/xlsx.full.min.js"></script>
   <!-- Librería html5-qrcode para cámara de celular -->
   <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+  <!-- Librería Supabase JS -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <!-- Estilos separados -->
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
 
-<div class="container">
+<!-- Pantalla de acceso obligatorio con Supabase Auth -->
+<div id="authGate" class="auth-backdrop" aria-hidden="false">
+  <div class="auth-card" role="dialog" aria-modal="true" aria-labelledby="authTitle">
+    <div class="auth-header">
+      <span class="title-tag">CONTROL DE CALIDAD</span>
+      <h2 id="authTitle">Iniciar Sesión</h2>
+      <p>Ingresa tu usuario y contraseña para abrir Control de Cuarentena.</p>
+    </div>
+
+    <form id="loginForm" class="auth-form">
+      <div class="auth-field">
+        <label for="loginEmail">Correo electrónico</label>
+        <input
+          type="email"
+          id="loginEmail"
+          placeholder="usuario@arcor.com"
+          autocomplete="username"
+          required
+        >
+      </div>
+
+      <div class="auth-field">
+        <label for="loginPassword">Contraseña</label>
+        <div class="password-wrap">
+          <input
+            type="password"
+            id="loginPassword"
+            placeholder="Ingresa tu contraseña"
+            autocomplete="current-password"
+            required
+          >
+          <button type="button" id="btnTogglePassword" class="btn-toggle-pass" aria-label="Mostrar u ocultar contraseña">
+            👁
+          </button>
+        </div>
+      </div>
+
+      <div id="loginError" class="auth-error" role="alert"></div>
+
+      <button type="submit" id="btnLoginSubmit" class="btn-primary auth-submit">
+        Ingresar
+      </button>
+    </form>
+  </div>
+</div>
+
+<!-- Contenedor principal protegido por sesión -->
+<div id="appShell" class="container app-hidden">
   <header class="app-header">
     <div class="title-wrap">
       <span class="title-tag">CONTROL DE CALIDAD</span>
@@ -32,6 +81,9 @@
       </span>
       <button type="button" id="btnOpenDbModal" class="btn-db-trigger">
         📁 Bases por Temporada
+      </button>
+      <button type="button" id="btnLogout" class="btn-logout">
+        Cerrar sesión
       </button>
     </div>
   </header>

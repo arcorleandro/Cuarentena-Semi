@@ -1,3 +1,10 @@
+// ============================================================================
+// CONFIGURACIÓN SUPABASE AUTH
+// ============================================================================
+const SUPABASE_URL = "https://nczpkdbzkrghxhzzdvnt.supabase.co";
+const SUPABASE_ANON_KEY = "sb_publishable_z_CzWscGpT0IDv2QxJ6-1Q_pGs3bK1a";
+const supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
 // Nombre del archivo Excel base general (respaldo si una temporada no tiene archivo propio)
 const ARCHIVO_EXCEL_BASE = "cuarentena.xlsx";
 
@@ -40,6 +47,17 @@ let basesManuales = {};
 
 let html5QrCode = null;
 let cameraActive = false;
+let datosCargadosIniciales = false;
+
+const authGate = document.getElementById("authGate");
+const appShell = document.getElementById("appShell");
+const loginForm = document.getElementById("loginForm");
+const loginEmail = document.getElementById("loginEmail");
+const loginPassword = document.getElementById("loginPassword");
+const loginError = document.getElementById("loginError");
+const btnLoginSubmit = document.getElementById("btnLoginSubmit");
+const btnTogglePassword = document.getElementById("btnTogglePassword");
+const btnLogout = document.getElementById("btnLogout");
 
 const dbStatus = document.getElementById("dbStatus");
 const dbStatusText = document.getElementById("dbStatusText");
@@ -96,24 +114,31 @@ function refrescarUIModalTemporadas() {
     const efectiva = obtenerBaseEfectivaTemporada(temp);
     if (efectiva) {
       slot.classList.add("has-file");
-      statusEl.textContent = `${efectiva.rows.length} filas`;
+      statusEl.textContent = `Activo · ${efectiva.rows.length} filas`;
       if (efectiva.esManual) {
-        fileEl.textContent = `Base cargada manualmente: ${efectiva.fileName}`;
+        fileEl.textContent = `Archivo local manual: ${efectiva.fileName} (puedes subir otro para reemplazarlo)`;
       } else {
-        fileEl.textContent = `Base precargada del sistema (${efectiva.fileName})`;
+        fileEl.textContent = `Archivo local precargado: ${efectiva.fileName} (puedes subir un Excel nuevo si deseas)`;
       }
     } else {
       slot.classList.remove("has-file");
       statusEl.textContent = "Sin archivo";
       fileEl.textContent = registrosBase.length > 0
-        ? `Usa base general (${registrosBase.length} filas)`
-        : "Sin archivo cargado";
+        ? `Usa base general (${registrosBase.length} filas) o sube un archivo`
+        : "Sin archivo cargado · Sube un Excel";
     }
   });
   actualizarBadgeGeneral();
 }
 
-window.addEventListener("DOMContentLoaded", async () => {
+async function inicializarDatosCuarentena() {
+  if (datosCargadosIniciales) {
+    refrescarUIModalTemporadas();
+    scanInput.focus();
+    return;
+  }
+  datosCargadosIniciales = true;
+
   const savedCat = localStorage.getItem("catalogo_tomate_v1");
   if (savedCat) {
     catalogoProductos = { ...CATALOGO_BASE, ...JSON.parse(savedCat) };
@@ -135,6 +160,69 @@ window.addEventListener("DOMContentLoaded", async () => {
 
   refrescarUIModalTemporadas();
   scanInput.focus();
+}
+
+async function aplicarEstadoSesion(session) {
+  if (session) {
+    authGate.classList.add("hidden");
+    authGate.setAttribute("aria-hidden", "true");
+    appShell.classList.remove("app-hidden");
+    loginError.classList.remove("visible");
+    loginError.textContent = "";
+    await inicializarDatosCuarentena();
+  } else {
+    await detenerCamara();
+    cerrarModalDb();
+    appShell.classList.add("app-hidden");
+    authGate.classList.remove("hidden");
+    authGate.setAttribute("aria-hidden", "false");
+    loginEmail.focus();
+  }
+}
+
+btnTogglePassword.addEventListener("click", () => {
+  const esClave = loginPassword.type === "password";
+  loginPassword.type = esClave ? "text" : "password";
+  btnTogglePassword.textContent = esClave ? "🙈" : "👁";
+});
+
+loginForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  loginError.classList.remove("visible");
+  loginError.textContent = "";
+  btnLoginSubmit.disabled = true;
+  btnLoginSubmit.textContent = "Validando...";
+
+  const email = loginEmail.value.trim();
+  const password = loginPassword.value;
+
+  const { data, error } = await supabaseClient.auth.signInWithPassword({ email, password });
+
+  btnLoginSubmit.disabled = false;
+  btnLoginSubmit.textContent = "Ingresar";
+
+  if (error) {
+    loginError.textContent = "Correo o contraseña inválidos.";
+    loginError.classList.add("visible");
+    return;
+  }
+
+  loginPassword.value = "";
+  await aplicarEstadoSesion(data.session);
+});
+
+btnLogout.addEventListener("click", async () => {
+  await supabaseClient.auth.signOut();
+  await aplicarEstadoSesion(null);
+});
+
+window.addEventListener("DOMContentLoaded", async () => {
+  const { data: { session } } = await supabaseClient.auth.getSession();
+  await aplicarEstadoSesion(session);
+
+  supabaseClient.auth.onAuthStateChange((_event, nextSession) => {
+    aplicarEstadoSesion(nextSession);
+  });
 });
 
 // Control modal de Bases por Temporada
@@ -147,7 +235,9 @@ btnOpenDbModal.addEventListener("click", () => {
 function cerrarModalDb() {
   dbModal.classList.remove("open");
   dbModal.setAttribute("aria-hidden", "true");
-  scanInput.focus();
+  if (!appShell.classList.contains("app-hidden")) {
+    scanInput.focus();
+  }
 }
 
 btnCloseDbModal.addEventListener("click", cerrarModalDb);
@@ -200,6 +290,7 @@ async function cargarTemporadasPrecargadasDesdeServidor() {
       }
     }
   }
+  refrescarUIModalTemporadas();
 }
 
 function formatExcelDate(val) {
