@@ -25,40 +25,20 @@
       <span class="title-tag">CONTROL DE CALIDAD</span>
       <h1>Control Cuarentena</h1>
     </div>
-    <div class="header-status-row">
+    <div class="header-actions">
       <span id="dbStatus" class="badge-status">
         <span class="status-dot"></span>
         <span id="dbStatusText">Cargando base...</span>
       </span>
+      <button type="button" id="btnOpenDbModal" class="btn-db-trigger">
+        📁 Bases por Temporada
+      </button>
     </div>
   </header>
 
-  <!-- 1. Base de Datos Excel -->
-  <section class="card">
-    <div class="card-header-row">
-      <div class="card-title" style="margin-bottom: 0;">1. Base de Datos (Hoja "CUARENTENA")</div>
-      <button type="button" id="btnResetBase" class="btn-clear" style="display: none;">
-        ↺ Volver al base
-      </button>
-    </div>
-
-    <div id="fileInfo" class="file-info-box">
-      <div class="file-main">Cargando archivo base del sistema...</div>
-      <div id="fileRowsBadge" class="file-rows-pill">0 filas</div>
-    </div>
-
-    <label class="file-drop" for="excelInput">
-      <strong>📂 Cargar Excel más actualizado (Opcional)</strong>
-      <span class="file-hint">
-        Selecciona otro archivo .xlsx / .xls si tienes una versión más reciente
-      </span>
-      <input type="file" id="excelInput" accept=".xlsx, .xls, .csv">
-    </label>
-  </section>
-
-  <!-- 2. Escáner -->
-  <section class="card">
-    <div class="card-title">2. Escanear Código de Producto</div>
+  <!-- Escáner principal (centrado y accesible sin scroll) -->
+  <section class="card scanner-card">
+    <div class="card-title">Escanear Código de Producto</div>
     <div class="scan-controls">
       <button type="button" id="btnToggleCamera" class="btn-camera">
         📷 Abrir Cámara para Escanear
@@ -100,7 +80,7 @@
     </div>
   </section>
 
-  <!-- 3. Alerta de Resultado -->
+  <!-- Alerta de Resultado -->
   <section id="alertBox" class="alert-box" tabindex="-1">
     <div class="alert-header">
       <div id="alertIcon" class="alert-icon"></div>
@@ -113,7 +93,7 @@
     <div id="alertMatches"></div>
   </section>
 
-  <!-- 4. Últimas lecturas -->
+  <!-- Últimas lecturas -->
   <section class="card">
     <div class="history-header">
       <div class="card-title" style="margin-bottom: 0;">Historial reciente</div>
@@ -128,6 +108,70 @@
   <footer class="app-footer">
     Desarrollado por L.Lohay - Arcor San Juan
   </footer>
+</div>
+
+<!-- Ventana modal pequeña para cargar archivos Excel por Temporada -->
+<div id="dbModal" class="modal-backdrop" aria-hidden="true">
+  <div class="modal-window" role="dialog" aria-modal="true" aria-labelledby="dbModalTitle">
+    <div class="modal-header">
+      <h2 id="dbModalTitle">Bases de Datos</h2>
+      <button type="button" id="btnCloseDbModal" class="btn-close-modal" aria-label="Cerrar">✕</button>
+    </div>
+
+    <div class="seasons-list">
+      <!-- TEMPORADA 2025 -->
+      <div class="season-slot" data-season="2025">
+        <div class="season-top">
+          <span class="season-label">TEMPORADA 2025</span>
+          <span id="seasonStatus2025" class="season-count">Sin archivo</span>
+        </div>
+        <div id="seasonFile2025" class="season-file-name">Sin archivo cargado</div>
+        <div class="season-actions">
+          <label class="btn-upload-season" for="excelInput2025">
+            📂 Subir Excel
+          </label>
+          <input type="file" id="excelInput2025" class="season-file-input" data-season="2025" accept=".xlsx, .xls, .csv">
+          <button type="button" class="btn-mini-clear" data-clear-season="2025">Restaurar</button>
+        </div>
+      </div>
+
+      <!-- TEMPORADA 2026 -->
+      <div class="season-slot" data-season="2026">
+        <div class="season-top">
+          <span class="season-label">TEMPORADA 2026</span>
+          <span id="seasonStatus2026" class="season-count">Sin archivo</span>
+        </div>
+        <div id="seasonFile2026" class="season-file-name">Sin archivo cargado</div>
+        <div class="season-actions">
+          <label class="btn-upload-season" for="excelInput2026">
+            📂 Subir Excel
+          </label>
+          <input type="file" id="excelInput2026" class="season-file-input" data-season="2026" accept=".xlsx, .xls, .csv">
+          <button type="button" class="btn-mini-clear" data-clear-season="2026">Restaurar</button>
+        </div>
+      </div>
+
+      <!-- TEMPORADA 2027 -->
+      <div class="season-slot" data-season="2027">
+        <div class="season-top">
+          <span class="season-label">TEMPORADA 2027</span>
+          <span id="seasonStatus2027" class="season-count">Sin archivo</span>
+        </div>
+        <div id="seasonFile2027" class="season-file-name">Sin archivo cargado</div>
+        <div class="season-actions">
+          <label class="btn-upload-season" for="excelInput2027">
+            📂 Subir Excel
+          </label>
+          <input type="file" id="excelInput2027" class="season-file-input" data-season="2027" accept=".xlsx, .xls, .csv">
+          <button type="button" class="btn-mini-clear" data-clear-season="2027">Restaurar</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="modal-footer">
+      <button type="button" id="btnDoneDbModal" class="btn-primary" style="width: 100%;">Listo</button>
+    </div>
+  </div>
 </div>
 
 <!-- Lógica separada -->

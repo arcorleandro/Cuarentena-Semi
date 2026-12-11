@@ -1,5 +1,13 @@
-// Nombre del archivo Excel base incluido en la misma carpeta del repositorio
+// Nombre del archivo Excel base general (respaldo si una temporada no tiene archivo propio)
 const ARCHIVO_EXCEL_BASE = "cuarentena.xlsx";
+
+// Temporadas configuradas y nombres de archivos precargados esperados en la raíz
+const TEMPORADAS = ["2025", "2026", "2027"];
+const ARCHIVOS_TEMPORADA_PRECARGADOS = {
+  "2025": ["Temporada 2025.xlsx", "Temporada 2025.xls", "Temporada 2025.csv"],
+  "2026": ["Temporada 2026.xlsx", "Temporada 2026.xls", "Temporada 2026.csv"],
+  "2027": ["Temporada 2027.xlsx", "Temporada 2027.xls", "Temporada 2027.csv"]
+};
 
 // Tabla maestra de productos (N° corto -> Nro. Item / Codigo Segmentado)
 const CATALOGO_BASE = {
@@ -20,15 +28,26 @@ const CATALOGO_BASE = {
 };
 
 let catalogoProductos = { ...CATALOGO_BASE };
-let registrosCuarentena = [];
+let registrosBase = [];
+
+// Bases precargadas desde el repositorio por temporada:
+// { "2025": { rows: [...], fileName: "Temporada 2025.xlsx", precargada: true }, ... }
+let basesPrecargadas = {};
+
+// Bases subidas manualmente por el usuario (tienen prioridad sobre las precargadas):
+// { "2025": { rows: [...], fileName: "...", precargada: false }, ... }
+let basesManuales = {};
+
 let html5QrCode = null;
 let cameraActive = false;
 
-const excelInput = document.getElementById("excelInput");
-const fileInfo = document.getElementById("fileInfo");
 const dbStatus = document.getElementById("dbStatus");
 const dbStatusText = document.getElementById("dbStatusText");
-const btnResetBase = document.getElementById("btnResetBase");
+const btnOpenDbModal = document.getElementById("btnOpenDbModal");
+const btnCloseDbModal = document.getElementById("btnCloseDbModal");
+const btnDoneDbModal = document.getElementById("btnDoneDbModal");
+const dbModal = document.getElementById("dbModal");
+
 const scanInput = document.getElementById("scanInput");
 const btnCheck = document.getElementById("btnCheck");
 const manualItemInput = document.getElementById("manualItemInput");
@@ -39,66 +58,147 @@ const readerDiv = document.getElementById("reader");
 const alertBox = document.getElementById("alertBox");
 const historyList = document.getElementById("historyList");
 
-function actualizarEstadoBase({ badgeLabel, isReady, archivoTexto, totalFilas }) {
-  dbStatusText.textContent = badgeLabel;
-  dbStatus.classList.toggle("ready", Boolean(isReady));
+function obtenerBaseEfectivaTemporada(temp) {
+  if (basesManuales[temp] && Array.isArray(basesManuales[temp].rows) && basesManuales[temp].rows.length > 0) {
+    return { ...basesManuales[temp], esManual: true };
+  }
+  if (basesPrecargadas[temp] && Array.isArray(basesPrecargadas[temp].rows) && basesPrecargadas[temp].rows.length > 0) {
+    return { ...basesPrecargadas[temp], esManual: false };
+  }
+  return null;
+}
 
-  const cant = Number(totalFilas) || 0;
-  fileInfo.innerHTML = `
-    <div class="file-main">${archivoTexto}</div>
-    <div id="fileRowsBadge" class="file-rows-pill">${cant} ${cant === 1 ? "fila" : "filas"}</div>
-  `;
+function actualizarBadgeGeneral() {
+  const activas = TEMPORADAS.filter((t) => Boolean(obtenerBaseEfectivaTemporada(t)));
+  const tieneBase = registrosBase.length > 0;
+
+  if (!tieneBase && activas.length === 0) {
+    dbStatusText.textContent = "Sin base";
+    dbStatus.classList.remove("ready");
+    return;
+  }
+
+  dbStatus.classList.add("ready");
+  if (activas.length > 0) {
+    dbStatusText.textContent = `Listo · Temp. ${activas.join(", ")}`;
+  } else {
+    dbStatusText.textContent = `Listo (${registrosBase.length} filas)`;
+  }
+}
+
+function refrescarUIModalTemporadas() {
+  TEMPORADAS.forEach((temp) => {
+    const slot = document.querySelector(`.season-slot[data-season="${temp}"]`);
+    const statusEl = document.getElementById(`seasonStatus${temp}`);
+    const fileEl = document.getElementById(`seasonFile${temp}`);
+    if (!slot || !statusEl || !fileEl) return;
+
+    const efectiva = obtenerBaseEfectivaTemporada(temp);
+    if (efectiva) {
+      slot.classList.add("has-file");
+      statusEl.textContent = `${efectiva.rows.length} filas`;
+      if (efectiva.esManual) {
+        fileEl.textContent = `Base cargada manualmente: ${efectiva.fileName}`;
+      } else {
+        fileEl.textContent = `Base precargada del sistema (${efectiva.fileName})`;
+      }
+    } else {
+      slot.classList.remove("has-file");
+      statusEl.textContent = "Sin archivo";
+      fileEl.textContent = registrosBase.length > 0
+        ? `Usa base general (${registrosBase.length} filas)`
+        : "Sin archivo cargado";
+    }
+  });
+  actualizarBadgeGeneral();
 }
 
 window.addEventListener("DOMContentLoaded", async () => {
-  const savedCustomData = localStorage.getItem("cuarentena_custom_data_v1");
-  const savedCustomMeta = localStorage.getItem("cuarentena_custom_meta_v1");
   const savedCat = localStorage.getItem("catalogo_tomate_v1");
-
   if (savedCat) {
     catalogoProductos = { ...CATALOGO_BASE, ...JSON.parse(savedCat) };
   }
 
-  if (savedCustomData) {
-    registrosCuarentena = JSON.parse(savedCustomData);
-    actualizarEstadoBase({
-      badgeLabel: "Listo · Actualizado",
-      isReady: true,
-      archivoTexto: savedCustomMeta || "Archivo manual cargado",
-      totalFilas: registrosCuarentena.length
-    });
-    btnResetBase.style.display = "inline-flex";
-  } else {
-    await cargarExcelBaseDesdeServidor();
+  const savedManualSeasons = localStorage.getItem("cuarentena_seasons_manual_v1");
+  if (savedManualSeasons) {
+    try {
+      basesManuales = JSON.parse(savedManualSeasons);
+    } catch (e) {
+      basesManuales = {};
+    }
   }
 
+  await Promise.all([
+    cargarExcelBaseDesdeServidor(),
+    cargarTemporadasPrecargadasDesdeServidor()
+  ]);
+
+  refrescarUIModalTemporadas();
   scanInput.focus();
+});
+
+// Control modal de Bases por Temporada
+btnOpenDbModal.addEventListener("click", () => {
+  refrescarUIModalTemporadas();
+  dbModal.classList.add("open");
+  dbModal.setAttribute("aria-hidden", "false");
+});
+
+function cerrarModalDb() {
+  dbModal.classList.remove("open");
+  dbModal.setAttribute("aria-hidden", "true");
+  scanInput.focus();
+}
+
+btnCloseDbModal.addEventListener("click", cerrarModalDb);
+btnDoneDbModal.addEventListener("click", cerrarModalDb);
+dbModal.addEventListener("click", (e) => {
+  if (e.target === dbModal) cerrarModalDb();
 });
 
 async function cargarExcelBaseDesdeServidor() {
   try {
-    actualizarEstadoBase({
-      badgeLabel: "Cargando base...",
-      isReady: false,
-      archivoTexto: `Cargando archivo base (${ARCHIVO_EXCEL_BASE})...`,
-      totalFilas: 0
-    });
+    dbStatusText.textContent = "Cargando base...";
+    dbStatus.classList.remove("ready");
 
     const response = await fetch(`${ARCHIVO_EXCEL_BASE}?v=${Date.now()}`);
-    if (!response.ok) {
-      throw new Error(`No se pudo cargar ${ARCHIVO_EXCEL_BASE} (HTTP ${response.status})`);
-    }
+    if (!response.ok) return;
 
     const arrayBuffer = await response.arrayBuffer();
-    procesarWorkbook(arrayBuffer, `${ARCHIVO_EXCEL_BASE} (Base del sistema)`, false);
+    const rows = extraerFilasCuarentena(arrayBuffer, { silencioso: true });
+    if (rows) {
+      registrosBase = rows;
+    }
   } catch (err) {
-    console.error(err);
-    actualizarEstadoBase({
-      badgeLabel: "Error al cargar base",
-      isReady: false,
-      archivoTexto: `No se encontró "${ARCHIVO_EXCEL_BASE}". Puedes cargar un Excel manualmente abajo.`,
-      totalFilas: 0
-    });
+    console.warn("Base general no encontrada:", err);
+  } finally {
+    actualizarBadgeGeneral();
+  }
+}
+
+async function cargarTemporadasPrecargadasDesdeServidor() {
+  for (const temp of TEMPORADAS) {
+    const candidatos = ARCHIVOS_TEMPORADA_PRECARGADOS[temp] || [];
+    for (const nombreArchivo of candidatos) {
+      try {
+        const encodedName = encodeURIComponent(nombreArchivo);
+        const response = await fetch(`./${encodedName}?v=${Date.now()}`);
+        if (!response.ok) continue;
+
+        const arrayBuffer = await response.arrayBuffer();
+        const rows = extraerFilasCuarentena(arrayBuffer, { silencioso: true });
+        if (rows && rows.length > 0) {
+          basesPrecargadas[temp] = {
+            fileName: nombreArchivo,
+            rows,
+            precargada: true
+          };
+          break;
+        }
+      } catch (e) {
+        // Si no existe ese archivo suelto, continúa con el siguiente candidato
+      }
+    }
   }
 }
 
@@ -137,7 +237,7 @@ function formatLinea(lineaVal) {
   return clean || "-";
 }
 
-function procesarWorkbook(arrayBuffer, etiquetaOrigen, esManual) {
+function extraerFilasCuarentena(arrayBuffer, { silencioso = false } = {}) {
   const data = new Uint8Array(arrayBuffer);
   const workbook = XLSX.read(data, { type: "array" });
 
@@ -146,14 +246,16 @@ function procesarWorkbook(arrayBuffer, etiquetaOrigen, esManual) {
   );
 
   if (!sheetName) {
-    alert('No se encontró la hoja llamada "CUARENTENA" en el archivo Excel.');
-    return false;
+    if (!silencioso) {
+      alert('No se encontró la hoja llamada "CUARENTENA" en el archivo Excel.');
+    }
+    return null;
   }
 
   const sheet = workbook.Sheets[sheetName];
   const rawRows = XLSX.utils.sheet_to_json(sheet, { defval: "" });
 
-  registrosCuarentena = rawRows
+  const parsedRows = rawRows
     .map((row) => {
       const mapped = {};
       for (const key in row) {
@@ -177,6 +279,7 @@ function procesarWorkbook(arrayBuffer, etiquetaOrigen, esManual) {
     })
     .filter((r) => r.codigoSegmentado !== "" && r.lote !== "");
 
+  // Actualizar catálogo si existe la hoja CODIGOS TOMATE
   const codigosSheetName = workbook.SheetNames.find(
     (name) => normKey(name) === "codigos tomate"
   );
@@ -198,47 +301,91 @@ function procesarWorkbook(arrayBuffer, etiquetaOrigen, esManual) {
     localStorage.setItem("catalogo_tomate_v1", JSON.stringify(catalogoProductos));
   }
 
-  const etiquetaCompleta = `Archivo activo: ${etiquetaOrigen}`;
-  actualizarEstadoBase({
-    badgeLabel: esManual ? "Listo · Actualizado" : "Listo",
-    isReady: true,
-    archivoTexto: etiquetaCompleta,
-    totalFilas: registrosCuarentena.length
-  });
-
-  if (esManual) {
-    localStorage.setItem("cuarentena_custom_data_v1", JSON.stringify(registrosCuarentena));
-    localStorage.setItem("cuarentena_custom_meta_v1", etiquetaCompleta);
-    btnResetBase.style.display = "inline-flex";
-  } else {
-    localStorage.removeItem("cuarentena_custom_data_v1");
-    localStorage.removeItem("cuarentena_custom_meta_v1");
-    btnResetBase.style.display = "none";
-  }
-
-  return true;
+  return parsedRows;
 }
 
-excelInput.addEventListener("change", (e) => {
-  const file = e.target.files[0];
-  if (!file) return;
+// Subir archivo manual para una temporada específica (2025, 2026, 2027)
+document.querySelectorAll(".season-file-input").forEach((input) => {
+  input.addEventListener("change", (e) => {
+    const file = e.target.files[0];
+    const season = e.target.getAttribute("data-season");
+    if (!file || !season) return;
 
-  const reader = new FileReader();
-  reader.onload = (evt) => {
-    try {
-      procesarWorkbook(evt.target.result, `${file.name} (Manual)`, true);
-    } catch (err) {
-      console.error(err);
-      alert("Error al procesar el archivo Excel. Verifica que no esté dañado.");
-    }
+    const reader = new FileReader();
+    reader.onload = (evt) => {
+      try {
+        const rows = extraerFilasCuarentena(evt.target.result, { silencioso: false });
+        if (!rows) return;
+
+        basesManuales[season] = {
+          fileName: file.name,
+          rows,
+          precargada: false
+        };
+        localStorage.setItem("cuarentena_seasons_manual_v1", JSON.stringify(basesManuales));
+        refrescarUIModalTemporadas();
+      } catch (err) {
+        console.error(err);
+        alert("Error al procesar el archivo Excel. Verifica que no esté dañado.");
+      }
+    };
+    reader.readAsArrayBuffer(file);
+    e.target.value = "";
+  });
+});
+
+// Restaurar temporada a base precargada (elimina la carga manual si existía)
+document.querySelectorAll("[data-clear-season]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const season = btn.getAttribute("data-clear-season");
+    if (!season) return;
+    delete basesManuales[season];
+    localStorage.setItem("cuarentena_seasons_manual_v1", JSON.stringify(basesManuales));
+    refrescarUIModalTemporadas();
+  });
+});
+
+// Determina la temporada a partir del lote juliano (ej. "5027" -> "2025", "5360" -> "2026").
+// La temporada comienza en diciembre (día de corrido >= 335 pasa a la temporada del año siguiente).
+function obtenerTemporadaPorLote(loteJuliano) {
+  const digits = String(loteJuliano || "").replace(/\D/g, "");
+  if (digits.length < 2) return null;
+
+  const lastYearDigit = Number(digits.charAt(0));
+  const dayOfYear = Number(digits.slice(1));
+
+  let baseYear = 2020 + lastYearDigit;
+  if (baseYear < 2024) {
+    baseYear += 10;
+  }
+
+  const seasonYear = dayOfYear >= 335 ? baseYear + 1 : baseYear;
+  return String(seasonYear);
+}
+
+// Selecciona los registros de la temporada del lote; prioriza carga manual, luego base precargada
+// del repositorio y finalmente la base general como respaldo.
+function obtenerRegistrosParaLote(loteJuliano) {
+  const temporada = obtenerTemporadaPorLote(loteJuliano);
+  const efectiva = temporada ? obtenerBaseEfectivaTemporada(temporada) : null;
+
+  if (efectiva) {
+    const tipoLabel = efectiva.esManual
+      ? "Base cargada manualmente"
+      : "Base precargada del sistema";
+    return {
+      temporada,
+      origen: `${tipoLabel} · Temp. ${temporada} (${efectiva.fileName})`,
+      rows: efectiva.rows
+    };
+  }
+
+  return {
+    temporada,
+    origen: temporada ? `Base general (sin archivo Temp. ${temporada})` : "Base general",
+    rows: registrosBase
   };
-  reader.readAsArrayBuffer(file);
-});
-
-btnResetBase.addEventListener("click", async () => {
-  excelInput.value = "";
-  await cargarExcelBaseDesdeServidor();
-});
+}
 
 function normKey(str) {
   return String(str || "")
@@ -261,44 +408,44 @@ function extractLot4FromBlock8(rawLote8) {
   return stripLeadingZeros(lote4);
 }
 
-  // Lee códigos con ítem corto de 5, 6 o 7 dígitos.
-  // El lector entrega un solo cero inicial, seguido del número corto.
-  // Se conserva la lógica original: separador 0000 + bloque de lote de 8 dígitos.
-  function parseScannedBarcode(rawCode) {
-    const trimmed = String(rawCode || "").trim();
-    const candidates = [];
+// Lee códigos con ítem corto de 5, 6 o 7 dígitos.
+// El lector entrega un solo cero inicial, seguido del número corto, separador 0000 y lote de 8 caracteres.
+function parseScannedBarcode(rawCode) {
+  const trimmed = String(rawCode || "").trim();
+  const candidates = [];
 
-    for (const digitsLen of [7, 6, 5]) {
-      const inicioSeparador = 1 + digitsLen;
-      const inicioLote = inicioSeparador + 4;
-      const finLote = inicioLote + 8;
+  for (const digitsLen of [7, 6, 5]) {
+    const inicioSeparador = 1 + digitsLen;
+    const inicioLote = inicioSeparador + 4;
+    const finLote = inicioLote + 8;
 
-      if (trimmed.length < finLote || trimmed.substring(inicioSeparador, inicioLote) !== "0000") {
-        continue;
-      }
-
-      const corto = stripLeadingZeros(trimmed.substring(1, inicioSeparador).replace(/\D/g, ""));
-      const lote = extractLot4FromBlock8(trimmed.substring(inicioLote, finLote));
-
-      if (corto.length === digitsLen && lote && lote !== "0") {
-        candidates.push({ nroCorto: corto, loteJuliano: lote, digitsLen });
-      }
+    if (trimmed.length < finLote || trimmed.substring(inicioSeparador, inicioLote) !== "0000") {
+      continue;
     }
 
-    if (candidates.length === 0) {
-      return {
-        valid: false,
-        error: "Formato de código no reconocido. No se encontró el bloque 0000 + 8 caracteres de lote."
-      };
-    }
+    const corto = stripLeadingZeros(trimmed.substring(1, inicioSeparador).replace(/\D/g, ""));
+    const lote = extractLot4FromBlock8(trimmed.substring(inicioLote, finLote));
 
+    if (corto.length === digitsLen && lote && lote !== "0") {
+      candidates.push({ nroCorto: corto, loteJuliano: lote, digitsLen });
+    }
+  }
+
+  if (candidates.length === 0) {
     return {
-      valid: true,
-      candidates,
-      nroCorto: candidates[0].nroCorto,
-      loteJuliano: candidates[0].loteJuliano
+      valid: false,
+      error: "Formato de código no reconocido. No se encontró el bloque 0000 + 8 caracteres de lote."
     };
   }
+
+  return {
+    valid: true,
+    candidates,
+    nroCorto: candidates[0].nroCorto,
+    loteJuliano: candidates[0].loteJuliano
+  };
+}
+
 function buscarProductoPorItemLargo(itemLargoRaw) {
   const itemLargo = String(itemLargoRaw || "").replace(/\D/g, "").trim();
   const entry = Object.entries(catalogoProductos).find(
@@ -345,12 +492,14 @@ function playFeedbackSound(type) {
 }
 
 function consultarEnPlanilla(producto, loteJuliano, fromCamera = false) {
-  if (registrosCuarentena.length === 0) {
-    alert("No hay datos cargados. Verifica el archivo base o carga un Excel manualmente.");
+  const { temporada, origen, rows } = obtenerRegistrosParaLote(loteJuliano);
+
+  if (!rows || rows.length === 0) {
+    alert("No hay datos cargados. Abre 'Bases por Temporada' y sube el archivo Excel correspondiente.");
     return;
   }
 
-  const coincidencias = registrosCuarentena.filter(
+  const coincidencias = rows.filter(
     (r) =>
       r.codigoSegmentado === producto.nroItem &&
       r.lote === loteJuliano
@@ -361,8 +510,8 @@ function consultarEnPlanilla(producto, loteJuliano, fromCamera = false) {
     "Nro. Item (Segmentado)": producto.nroCorto !== "-"
       ? `${producto.nroItem} (Corto: ${producto.nroCorto})`
       : producto.nroItem,
-    "Lote Juliano": loteJuliano,
-    "Registros en Excel": coincidencias.length
+    "Lote Juliano": `${loteJuliano} (Temp. ${temporada || "-"})`,
+    "Registros en Excel": `${coincidencias.length} · ${origen}`
   };
 
   if (coincidencias.length === 0) {
@@ -370,12 +519,12 @@ function consultarEnPlanilla(producto, loteJuliano, fromCamera = false) {
       "yellow",
       "❓",
       "SIN REGISTRO EN HOJA CUARENTENA",
-      "No se encontró este Nro. Item + Lote Juliano en la planilla activa.",
+      `No se encontró este Nro. Item + Lote Juliano en ${origen}.`,
       infoBase,
       [],
       fromCamera
     );
-    agregarHistorial("warn", `${producto.nroItem} | Lote ${loteJuliano} → No figura en hoja`);
+    agregarHistorial("warn", `${producto.nroItem} | Lote ${loteJuliano} (T${temporada}) → Sin registro`);
     playFeedbackSound("error");
     return;
   }
@@ -416,11 +565,6 @@ function consultarEnPlanilla(producto, loteJuliano, fromCamera = false) {
 function evaluarCodigo(rawValue, fromCamera = false) {
   const code = String(rawValue || "").trim();
   if (!code) return;
-
-  if (registrosCuarentena.length === 0) {
-    alert("No hay datos cargados. Verifica el archivo base o carga un Excel manualmente.");
-    return;
-  }
 
   const parsed = parseScannedBarcode(code);
   if (!parsed.valid) {
