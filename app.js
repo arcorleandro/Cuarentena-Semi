@@ -11,10 +11,99 @@ const ARCHIVO_EXCEL_BASE = "cuarentena.xlsx";
 // Temporadas configuradas y nombres de archivos precargados esperados en la raíz
 const TEMPORADAS = ["2025", "2026", "2027"];
 const ARCHIVOS_TEMPORADA_PRECARGADOS = {
-  "2025": ["Temporada 2025.xlsx", "Temporada 2025.xls", "Temporada 2025.csv"],
-  "2026": ["Temporada 2026.xlsx", "Temporada 2026.xls", "Temporada 2026.csv"],
-  "2027": ["Temporada 2027.xlsx", "Temporada 2027.xls", "Temporada 2027.csv"]
+  "2025": [
+    "TEMPORADA 2025.xlsx", "Temporada 2025.xlsx", "TEMPORADA_2025.xlsx",
+    "TEMPORADA 2025.xls",  "Temporada 2025.xls",  "TEMPORADA 2025.csv"
+  ],
+  "2026": [
+    "TEMPORADA 2026.xlsx", "Temporada 2026.xlsx", "TEMPORADA_2026.xlsx",
+    "TEMPORADA 2026.xls",  "Temporada 2026.xls",  "TEMPORADA 2026.csv"
+  ],
+  "2027": [
+    "TEMPORADA 2027.xlsx", "Temporada 2027.xlsx", "TEMPORADA_2027.xlsx",
+    "TEMPORADA 2027.xls",  "Temporada 2027.xls",  "TEMPORADA 2027.csv"
+  ]
 };
+
+// IndexedDB para persistir archivos cargados por el usuario en instalaciones PWA/móviles
+const IDB_NAME = "cuarentena_db_v1";
+const IDB_STORE = "seasons_manual";
+
+function abrirIDB() {
+  return new Promise((resolve, reject) => {
+    if (!("indexedDB" in window)) {
+      resolve(null);
+      return;
+    }
+    const req = indexedDB.open(IDB_NAME, 1);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(IDB_STORE)) {
+        db.createObjectStore(IDB_STORE, { keyPath: "season" });
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function guardarBaseManualIDB(season, payload) {
+  try {
+    const db = await abrirIDB();
+    if (!db) return;
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(IDB_STORE, "readwrite");
+      tx.objectStore(IDB_STORE).put({ season, ...payload, updatedAt: Date.now() });
+      tx.oncomplete = resolve;
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch (err) {
+    console.warn("No se pudo guardar en IndexedDB:", err);
+  }
+}
+
+async function eliminarBaseManualIDB(season) {
+  try {
+    const db = await abrirIDB();
+    if (!db) return;
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(IDB_STORE, "readwrite");
+      tx.objectStore(IDB_STORE).delete(season);
+      tx.oncomplete = resolve;
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch (err) {
+    console.warn("No se pudo eliminar de IndexedDB:", err);
+  }
+}
+
+async function cargarBasesManualesIDB() {
+  const resultado = {};
+  try {
+    const db = await abrirIDB();
+    if (!db) return resultado;
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(IDB_STORE, "readonly");
+      const req = tx.objectStore(IDB_STORE).getAll();
+      req.onsuccess = () => {
+        for (const item of req.result || []) {
+          if (item && item.season && Array.isArray(item.rows)) {
+            resultado[item.season] = {
+              fileName: item.fileName || `TEMPORADA ${item.season}.xlsx`,
+              rows: item.rows,
+              precargada: false
+            };
+          }
+        }
+        resolve();
+      };
+      req.onerror = () => reject(req.error);
+    });
+  } catch (err) {
+    console.warn("No se pudieron leer bases manuales de IndexedDB:", err);
+  }
+  return resultado;
+}
 
 // Tabla maestra de productos (N° corto -> Nro. Item / Codigo Segmentado)
 const CATALOGO_BASE = {
@@ -36,13 +125,12 @@ const CATALOGO_BASE = {
 
 let catalogoProductos = { ...CATALOGO_BASE };
 let registrosBase = [];
+let archivoBaseCargado = false;
 
-// Bases precargadas desde el repositorio por temporada:
-// { "2025": { rows: [...], fileName: "Temporada 2025.xlsx", precargada: true }, ... }
+// Bases precargadas desde el repositorio por temporada
 let basesPrecargadas = {};
 
-// Bases subidas manualmente por el usuario (tienen prioridad sobre las precargadas):
-// { "2025": { rows: [...], fileName: "...", precargada: false }, ... }
+// Bases subidas manualmente por el usuario (tienen prioridad sobre las precargadas)
 let basesManuales = {};
 
 let html5QrCode = null;
@@ -98,9 +186,11 @@ function actualizarBadgeGeneral() {
 
   dbStatus.classList.add("ready");
   if (activas.length > 0) {
-    dbStatusText.textContent = `Listo · Temp. ${activas.join(", ")}`;
+    const hayManual = activas.some((t) => obtenerBaseEfectivaTemporada(t)?.esManual);
+    const prefijo = hayManual ? "Archivo propio" : "Base precargada";
+    dbStatusText.textContent = `${prefijo} · Temp. ${activas.join(", ")}`;
   } else {
-    dbStatusText.textContent = `Listo (${registrosBase.length} filas)`;
+    dbStatusText.textContent = `Base precargada · Lotes Cargados: ${registrosBase.length}`;
   }
 }
 
@@ -109,23 +199,31 @@ function refrescarUIModalTemporadas() {
     const slot = document.querySelector(`.season-slot[data-season="${temp}"]`);
     const statusEl = document.getElementById(`seasonStatus${temp}`);
     const fileEl = document.getElementById(`seasonFile${temp}`);
+    const clearBtn = document.querySelector(`[data-clear-season="${temp}"]`);
     if (!slot || !statusEl || !fileEl) return;
 
     const efectiva = obtenerBaseEfectivaTemporada(temp);
     if (efectiva) {
       slot.classList.add("has-file");
-      statusEl.textContent = `Activo · ${efectiva.rows.length} filas`;
+      statusEl.textContent = efectiva.esManual ? "Archivo propio" : "Archivo cargado";
       if (efectiva.esManual) {
-        fileEl.textContent = `Archivo local manual: ${efectiva.fileName} (puedes subir otro para reemplazarlo)`;
+        fileEl.textContent = `Archivo cargado por usuario: ${efectiva.fileName} · Lotes Cargados: ${efectiva.rows.length}`;
       } else {
-        fileEl.textContent = `Archivo local precargado: ${efectiva.fileName} (puedes subir un Excel nuevo si deseas)`;
+        fileEl.textContent = `Archivo precargado (raíz): ${efectiva.fileName} · Lotes Cargados: ${efectiva.rows.length}`;
+      }
+      if (clearBtn) {
+        clearBtn.disabled = !efectiva.esManual;
+        clearBtn.title = efectiva.esManual
+          ? "Volver al archivo base de la raíz para esta temporada"
+          : "Ya estás usando el archivo base de la raíz";
       }
     } else {
       slot.classList.remove("has-file");
       statusEl.textContent = "Sin archivo";
-      fileEl.textContent = registrosBase.length > 0
-        ? `Usa base general (${registrosBase.length} filas) o sube un archivo`
-        : "Sin archivo cargado · Sube un Excel";
+      fileEl.textContent = archivoBaseCargado
+        ? `Sin archivo de temporada · Lotes Cargados: ${registrosBase.length} (base raíz)`
+        : "Sin archivo cargado";
+      if (clearBtn) clearBtn.disabled = true;
     }
   });
   actualizarBadgeGeneral();
@@ -141,17 +239,14 @@ async function inicializarDatosCuarentena() {
 
   const savedCat = localStorage.getItem("catalogo_tomate_v1");
   if (savedCat) {
-    catalogoProductos = { ...CATALOGO_BASE, ...JSON.parse(savedCat) };
-  }
-
-  const savedManualSeasons = localStorage.getItem("cuarentena_seasons_manual_v1");
-  if (savedManualSeasons) {
     try {
-      basesManuales = JSON.parse(savedManualSeasons);
+      catalogoProductos = { ...CATALOGO_BASE, ...JSON.parse(savedCat) };
     } catch (e) {
-      basesManuales = {};
+      catalogoProductos = { ...CATALOGO_BASE };
     }
   }
+
+  basesManuales = await cargarBasesManualesIDB();
 
   await Promise.all([
     cargarExcelBaseDesdeServidor(),
@@ -258,6 +353,7 @@ async function cargarExcelBaseDesdeServidor() {
     const rows = extraerFilasCuarentena(arrayBuffer, { silencioso: true });
     if (rows) {
       registrosBase = rows;
+      archivoBaseCargado = true;
     }
   } catch (err) {
     console.warn("Base general no encontrada:", err);
@@ -286,7 +382,7 @@ async function cargarTemporadasPrecargadasDesdeServidor() {
           break;
         }
       } catch (e) {
-        // Si no existe ese archivo suelto, continúa con el siguiente candidato
+        // Si no existe ese archivo en la raíz, continúa con el siguiente candidato
       }
     }
   }
@@ -403,17 +499,18 @@ document.querySelectorAll(".season-file-input").forEach((input) => {
     if (!file || !season) return;
 
     const reader = new FileReader();
-    reader.onload = (evt) => {
+    reader.onload = async (evt) => {
       try {
         const rows = extraerFilasCuarentena(evt.target.result, { silencioso: false });
         if (!rows) return;
 
-        basesManuales[season] = {
+        const payload = {
           fileName: file.name,
           rows,
           precargada: false
         };
-        localStorage.setItem("cuarentena_seasons_manual_v1", JSON.stringify(basesManuales));
+        basesManuales[season] = payload;
+        await guardarBaseManualIDB(season, payload);
         refrescarUIModalTemporadas();
       } catch (err) {
         console.error(err);
@@ -425,19 +522,18 @@ document.querySelectorAll(".season-file-input").forEach((input) => {
   });
 });
 
-// Restaurar temporada a base precargada (elimina la carga manual si existía)
+// Restaurar temporada al archivo base de la raíz (elimina la carga manual si existía)
 document.querySelectorAll("[data-clear-season]").forEach((btn) => {
-  btn.addEventListener("click", () => {
+  btn.addEventListener("click", async () => {
     const season = btn.getAttribute("data-clear-season");
     if (!season) return;
     delete basesManuales[season];
-    localStorage.setItem("cuarentena_seasons_manual_v1", JSON.stringify(basesManuales));
+    await eliminarBaseManualIDB(season);
     refrescarUIModalTemporadas();
   });
 });
 
-// Determina la temporada a partir del lote juliano (ej. "5027" -> "2025", "5360" -> "2026").
-// La temporada comienza en diciembre (día de corrido >= 335 pasa a la temporada del año siguiente).
+// Determina la temporada a partir del lote juliano
 function obtenerTemporadaPorLote(loteJuliano) {
   const digits = String(loteJuliano || "").replace(/\D/g, "");
   if (digits.length < 2) return null;
@@ -462,18 +558,18 @@ function obtenerRegistrosParaLote(loteJuliano) {
 
   if (efectiva) {
     const tipoLabel = efectiva.esManual
-      ? "Base cargada manualmente"
-      : "Base precargada del sistema";
+      ? "Archivo propio guardado"
+      : "Archivo precargado (raíz)";
     return {
       temporada,
-      origen: `${tipoLabel} · Temp. ${temporada} (${efectiva.fileName})`,
+      origen: `${tipoLabel} · TEMPORADA ${temporada} (${efectiva.fileName})`,
       rows: efectiva.rows
     };
   }
 
   return {
     temporada,
-    origen: temporada ? `Base general (sin archivo Temp. ${temporada})` : "Base general",
+    origen: temporada ? `Base general (sin archivo TEMPORADA ${temporada})` : "Base general",
     rows: registrosBase
   };
 }
@@ -499,8 +595,6 @@ function extractLot4FromBlock8(rawLote8) {
   return stripLeadingZeros(lote4);
 }
 
-// Lee códigos con ítem corto de 5, 6 o 7 dígitos.
-// El lector entrega un solo cero inicial, seguido del número corto, separador 0000 y lote de 8 caracteres.
 function parseScannedBarcode(rawCode) {
   const trimmed = String(rawCode || "").trim();
   const candidates = [];
@@ -586,7 +680,7 @@ function consultarEnPlanilla(producto, loteJuliano, fromCamera = false) {
   const { temporada, origen, rows } = obtenerRegistrosParaLote(loteJuliano);
 
   if (!rows || rows.length === 0) {
-    alert("No hay datos cargados. Abre 'Bases por Temporada' y sube el archivo Excel correspondiente.");
+    alert("No hay datos cargados. Abre 'Cargar archivo de lotes' y sube el archivo Excel correspondiente.");
     return;
   }
 
